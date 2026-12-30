@@ -332,6 +332,47 @@ let cmp="";if(hF.d&&hF.t){const len=b-a,pv=get(new Date(a-len),new Date(a-1));cm
 return `<div class="card"><b>Historial y estadísticas</b><div class="row"><div><label>Desde</label><input type="date" value="${hF.d}" onchange="hF.d=this.value;render()"></div><div><label>Hasta</label><input type="date" value="${hF.t}" onchange="hF.t=this.value;render()"></div></div><div class="row"><select onchange="hF.g=this.value;render()"><option value="">Todos los grupos</option>${Object.keys(GN).map(k=>`<option value="${k}" ${hF.g==k?"selected":""}>${GN[k]}</option>`).join("")}</select><select onchange="hF.x=this.value;render()"><option value="">Todos los ejercicios</option>${ns.map(x=>`<option ${hF.x==x?"selected":""}>${x}</option>`).join("")}</select></div>
 <div class="rec" style="margin-top:8px">${cur.length} sesiones · volumen ${tot(cur)} kg</div>${cmp}${cur.slice(-8).reverse().map(o=>`<div style="padding:3px 0;font-size:14px">${new Date(o.l.date).toLocaleDateString("es")}: ${esc(o.l.name)} · ${o.ex.map(x=>x.n+" "+Math.max(...x.sets.map(t=>t.w))+" kg × "+x.sets[0].r).join(", ")}</div>`).join("")}<button class="g" style="margin-top:8px" onclick="hF={d:'',t:'',g:'',x:''};render()">Limpiar filtros</button></div>`}
 render();
+/* Puente local: no red, sin credenciales, sin exportar historial ni perfil.
+   Pegar al final del script principal del Entrenador, después de render(). */
+(function(){
+  'use strict';
+  const origin='https://viernes-os-personal.espacio-de-t-0567.chatgpt.site';
+  const token=new URLSearchParams(location.hash.slice(1)).get('viernes-sync');
+  if(!token||!/^[a-f0-9]{32}$/.test(token)||!window.opener)return;
+  const peer=window.opener;let approved=false,handshake=false,last='',timer;
+  const msg=(type,data={})=>{try{peer.postMessage({type,nonce:token,...data},origin)}catch{}};
+  const day=ms=>new Date(ms-3*3600000).toISOString().slice(0,10);
+  function snapshot(){
+    const now=Date.now(),today=day(now),weekday=(new Date(today+'T12:00:00Z').getUTCDay()+6)%7;
+    const weekStart=day(Date.parse(today+'T00:00:00-03:00')-weekday*86400000),start=Date.parse(weekStart+'T00:00:00-03:00');
+    if(!S.p||S.demo||!Array.isArray(S.logs)||!Array.isArray(S.p.days))return null;
+    const weeklyTarget=new Set(S.p.days.filter(d=>Number.isInteger(d)&&d>=0&&d<=6)).size,durationMinutes=Number(S.p.dur);
+    if(!weeklyTarget||!Number.isInteger(durationMinutes)||durationMinutes<15||durationMinutes>150)return null;
+    const completed=S.logs.filter(l=>{const t=Date.parse(l?.date);return t>=start&&t<=now&&Array.isArray(l.ex)&&l.ex.some(x=>Array.isArray(x?.sets)&&x.sets.length)}).length;
+    if(completed>31)return null;
+    const p=plan()[sel%weeklyTarget],next=typeof p?.name==='string'?p.name.slice(0,100):'';
+    const routine=p?exs(p).slice(0,9).map(x=>String(x.n||'').slice(0,100)).filter(Boolean):[];
+    return {version:1,kind:'fitness',weekStart,completed,weeklyTarget,durationMinutes,next,routine};
+  }
+  function send(){
+    if(!approved||peer.closed)return;
+    try{const data=snapshot();if(!data){if(last!=='unavailable'){last='unavailable';msg('viernes:trainer-unavailable')}return}
+      const sig=JSON.stringify(data);if(last===sig)return;last=sig;msg('viernes:trainer-summary',{summary:{...data,updatedAt:new Date().toISOString()}});
+    }catch{msg('viernes:trainer-unavailable')}
+  }
+  // The user authorizes in the trainer tab for this window only.
+  const bar=document.createElement('div');bar.style.cssText='position:fixed;bottom:82px;left:12px;right:12px;z-index:99;padding:12px;background:var(--card,#fff);color:var(--text,#222);border:2px solid #268ea3;border-radius:12px;box-shadow:0 3px 15px #0003';
+  const txt=document.createElement('p');txt.textContent='VIERNES solicita tu objetivo semanal, sesiones realizadas, duración y nombres de la próxima rutina. No se comparten peso, salud, comidas ni comentarios. Solo durante esta conexión.';bar.append(txt);
+  const button=document.createElement('button');button.className='b';button.textContent='Autorizar sincronización';button.disabled=true;bar.append(button);
+  const cancel=document.createElement('button');cancel.className='g';cancel.textContent='Cancelar';bar.append(cancel);document.body.append(bar);
+  function close(){approved=false;clearInterval(timer);msg('viernes:trainer-disconnected');bar.remove();window.removeEventListener('message',listen)}
+  function listen(e){if(e.origin!==origin||e.source!==peer||e.data?.nonce!==token)return;if(e.data.type==='viernes:trainer-connect'){handshake=true;button.disabled=false}if(e.data.type==='viernes:trainer-stop')close()}
+  window.addEventListener('message',listen);msg('viernes:trainer-ready');
+  button.onclick=()=>{if(!handshake)return;approved=true;txt.textContent='Sincronización activa con VIERNES. Se actualizará al guardar o cambiar tu rutina mientras ambas ventanas estén abiertas.';button.hidden=true;cancel.textContent='Desconectar';send();timer=setInterval(send,1800)};
+  cancel.onclick=close;
+  window.addEventListener('storage',e=>{if(e.key==='ent1'&&approved){try{S=load();send()}catch{}}});
+})();
+
 </script>
 <script>
 if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
